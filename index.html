@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>hitster fake oder so</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body {
+            background-color: #0c0c0c;
+            color: #ffffff;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .spotify-green { background-color: #1DB954; }
+        .card { background-color: #121212; border: 1px solid #282828; }
+        .loader { border-top-color: #1DB954; animation: spinner 0.6s linear infinite; }
+        @keyframes spinner { to {transform: rotate(360deg);} }
+        #reader { border: none !important; width: 100% !important; }
+        #reader video { border-radius: 1.5rem; object-fit: cover; }
+        audio::-webkit-media-controls-panel { background-color: #1DB954; }
+    </style>
+</head>
+<body class="min-h-screen p-4 flex flex-col items-center justify-center">
+
+    <div class="w-full max-w-md">
+        <div class="flex flex-col items-center mb-8">
+            <div class="flex items-center gap-3 mb-2">
+				<img src="https://play-lh.googleusercontent.com/3X0Pjum2TQaWbezw18MIIC9vTNmJpgxF-p2-Nmi1_UObHoqW3AK-sdeo8KFuEMqWTQ3wmvLh5DSkUwD6Or-nHg" class="w-10 h-10" alt="spotify logo">
+                <h1 class="text-2xl font-black tracking-tight">hitSCANNER</h1>
+            </div>
+            <p class="text-gray-500 text-[10px] uppercase tracking-[0.2em]">von pidi <3 </p>
+        </div>
+
+        <div class="card p-4 rounded-[2.5rem] shadow-2xl overflow-hidden relative min-h-[300px] flex flex-col items-center justify-center">
+            
+            <!-- Scanner View -->
+            <div id="setupView" class="w-full space-y-4">
+                <div id="reader" class="overflow-hidden rounded-3xl bg-black"></div>
+                <p class="text-center text-gray-500 text-xs py-2">scan die karte amk</p>
+            </div>
+
+            <!-- Mystery Player View -->
+            <div id="playerView" class="hidden flex flex-col items-center w-full py-8">
+                <div class="w-32 h-32 bg-gradient-to-br from-[#1DB954] to-black rounded-full mb-8 shadow-[0_0_50px_rgba(29,185,84,0.3)] flex items-center justify-center animate-pulse">
+                    <svg class="w-12 h-12 text-black" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </div>
+                
+                <div class="text-center mb-8">
+                    <h2 class="text-lg font-mono tracking-widest text-gray-400 uppercase">errate den namen</h2>
+                    <div class="flex justify-center gap-1 mt-2">
+                        <div class="w-1 h-3 bg-[#1DB954] animate-[bounce_1s_infinite]"></div>
+                        <div class="w-1 h-5 bg-[#1DB954] animate-[bounce_1.2s_infinite]"></div>
+                        <div class="w-1 h-2 bg-[#1DB954] animate-[bounce_0.8s_infinite]"></div>
+                    </div>
+                </div>
+
+                <audio id="audioPlayer" controls class="w-full h-10 mb-8 px-4"></audio>
+
+                <button onclick="resetPlayer()" class="bg-[#282828] hover:bg-[#333] text-white px-6 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest transition-all">
+                    nochmal / neue karte
+                </button>
+            </div>
+
+            <!-- Loading Overlay -->
+            <div id="loadingOverlay" class="hidden absolute inset-0 bg-black/90 flex flex-col items-center justify-center z-10 backdrop-blur-md">
+                <div class="loader w-12 h-12 border-4 border-transparent rounded-full mb-4"></div>
+                <p class="text-[10px] font-bold text-[#1DB954] uppercase tracking-widest">lädt den song...</p>
+            </div>
+        </div>
+
+        <div id="errorMsg" class="hidden mt-4 p-3 bg-red-900/20 border border-red-500/30 rounded-2xl text-red-400 text-[10px] text-center uppercase tracking-tighter">
+        </div>
+    </div>
+
+    <script>
+        const proxyBase = 'https://api.peterdbaltes-351.workers.dev/?url=';
+        const searchApi = 'https://triton.squid.wtf/search/?s=';
+        const trackApi = 'https://triton.squid.wtf/track/?id=';
+        
+        let html5QrCode;
+
+        function startScanner() {
+            html5QrCode = new Html5Qrcode("reader");
+            const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+            
+            html5QrCode.start({ facingMode: "environment" }, config, (decodedText) => {
+                if (decodedText.includes('spotify.com/track/')) {
+                    html5QrCode.stop().then(() => {
+                        processSpotifyUrl(decodedText);
+                    });
+                }
+            }).catch(err => {
+                console.error("Scanner error", err);
+                showError("Kamera-Zugriff verweigert oder Fehler.");
+            });
+        }
+
+        async function processSpotifyUrl(url) {
+            const loading = document.getElementById('loadingOverlay');
+            const match = url.match(/track\/([a-zA-Z0-9]+)/);
+            
+            if (!match) {
+                showError("Kein gültiger Spotify Track Link.");
+                startScanner();
+                return;
+            }
+
+            loading.classList.remove('hidden');
+
+            try {
+                // 1. Fetch Metadata (Silent)
+                const embedRes = await fetch(proxyBase + encodeURIComponent(`https://open.spotify.com/embed/track/${match[1]}`));
+                const html = await embedRes.text();
+                
+                const titleMatch = html.match(/"title":"([^"]+)"/);
+                const artistMatch = html.match(/"artists":\[{"name":"([^"]+)"/);
+                
+                const title = titleMatch ? JSON.parse('"' + titleMatch[1] + '"') : "";
+                const artist = artistMatch ? JSON.parse('"' + artistMatch[1] + '"') : "";
+
+                // 2. Search Tidal
+                const searchRes = await fetch(proxyBase + encodeURIComponent(searchApi + encodeURIComponent(`${artist} ${title}`)));
+                const sData = await searchRes.json();
+                const firstResult = sData.data?.items?.[0];
+
+                if (!firstResult) throw new Error('Track auf Server nicht gefunden.');
+
+                // 3. Get Stream
+                const streamRes = await fetch(proxyBase + encodeURIComponent(`${trackApi}${firstResult.id}&quality=HIGH`));
+                const tData = await streamRes.json();
+
+                if (!tData.data?.manifest) throw new Error('Stream Fehler.');
+
+                const manifest = JSON.parse(atob(tData.data.manifest));
+                const audio = document.getElementById('audioPlayer');
+                
+                audio.src = manifest.urls[0];
+                document.getElementById('setupView').classList.add('hidden');
+                document.getElementById('playerView').classList.remove('hidden');
+                
+                audio.play().catch(() => {});
+
+            } catch (err) {
+                showError("Fehler beim Laden des Mystery Tracks.");
+                startScanner();
+            } finally {
+                loading.classList.add('hidden');
+            }
+        }
+
+        function showError(msg) {
+            const errorMsg = document.getElementById('errorMsg');
+            errorMsg.innerText = msg;
+            errorMsg.classList.remove('hidden');
+            setTimeout(() => errorMsg.classList.add('hidden'), 3000);
+        }
+
+        function resetPlayer() {
+            const audio = document.getElementById('audioPlayer');
+            audio.pause();
+            audio.src = "";
+            document.getElementById('playerView').classList.add('hidden');
+            document.getElementById('setupView').classList.remove('hidden');
+            startScanner();
+        }
+
+        // Init
+        window.onload = startScanner;
+    </script>
+</body>
+</html>
